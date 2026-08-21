@@ -1,0 +1,18 @@
+# Core pipeline dependencies. Install in THIS order (or just `pip install -r
+# requirements.txt`, pip resolves it fine as one file, but if pyworld's build
+# ever complains, install numpy/scipy/cython first and retry pyworld alone --
+# see SETUP.md for why).
+numpy
+scipy
+cython
+
+pyworld          # Stage 5/7 -- compiles from C source, needs numpy+cython first
+
+yt-dlp           # Stage 1
+faster-whisper   # Stage 2
+pyrubberband     # Stage 8/9 -- needs the `rubberband-cli` SYSTEM package, see SETUP.md
+pydub            # Stage 10 (light audio glue; ffmpeg does the heavy lifting)
+soundfile        # wav I/O throughout
+pyloudnorm       # Stage 10 -- LUFS normalization
+
+anthropic        # Stage 3 -- the one cloud API call in the pipeline

@@ -1,0 +1,13 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+songify_work/
+*.egg-info/
+
+# Pipeline run outputs and loop audio assets -- never source. See
+# loops/README.md: loop files are sourced/verified per-project, not
+# shipped in this repo.
+*.wav
+*.mp4
+loops/manifest.json

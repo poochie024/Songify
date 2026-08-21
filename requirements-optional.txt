@@ -1,0 +1,13 @@
+# Optional, deferred dependencies. Do NOT install these by default -- see
+# SETUP.md "Step 4" for why. Install into their own virtualenv, separate
+# from requirements.txt, only when a specific clip actually needs them.
+
+# Stage 4 -- source separation, only needed when a clip has a music bed or
+# heavy room tone. Pulls in PyTorch (multiple GB) and is the most common
+# source of version-conflict install loops in this stack.
+demucs
+
+# Stage 2 -- optional speaker diarization for two-person exchanges. Also
+# pulls in PyTorch, plus a HuggingFace token with access to the pretrained
+# pipeline (see songify/transcribe.py:diarize).
+pyannote.audio

@@ -105,9 +105,85 @@ def test_render_quantized_audio_changes_length_and_stays_finite(voice_signal):
         Word(word="b", start=0.9, end=1.3),
         Word(word="c", start=1.5, end=1.9),
     ]
-    plan = compute_quantization_plan(words, bpm=90, subdivision=4)
+    plan = compute_quantization_plan(words, bpm=90, subdivision=4, clip_duration=len(x) / fs)
     y = render_quantized_audio(x, fs, plan)
 
     assert len(y) > 0
     assert np.all(np.isfinite(y))
     assert np.max(np.abs(y)) <= 2.0  # sane amplitude, no blow-up
+
+
+def test_quantization_plan_without_clip_duration_drops_trailing_audio():
+    """Regression/documentation test: without clip_duration, the plan has
+    no way to know anything exists after words[-1].end, so that audio is
+    invisible to render_quantized_audio and gets silently dropped. This is
+    the exact bug that truncated an early end-to-end smoke test to 1.4s out
+    of a 2.0s clip -- see the fixed behavior in the tests below, which all
+    pass clip_duration. (Lead-in audio before the first word is preserved
+    either way -- the first word's onset is the grid anchor and never
+    moves, so that segment doesn't depend on knowing the clip's length.)"""
+    words = [
+        Word(word="circumstantial", start=0.2, end=0.9),
+        Word(word="evidence", start=1.0, end=1.6),
+    ]
+    plan = compute_quantization_plan(words, bpm=100)  # no clip_duration
+    assert plan[0].orig_start == pytest.approx(0.0)  # lead-in: preserved
+    assert plan[-1].orig_end == pytest.approx(1.6)  # trail-out: NOT preserved
+
+
+def test_quantization_plan_preserves_lead_in_audio():
+    """Audio before the first word must appear in the plan, unstretched --
+    the first word's onset is the grid anchor, so it never moves, which
+    means nothing before it needs to stretch either."""
+    words = [
+        Word(word="circumstantial", start=0.2, end=0.9),
+        Word(word="evidence", start=1.0, end=1.6),
+    ]
+    plan = compute_quantization_plan(words, bpm=100, clip_duration=2.0)
+    assert plan[0].orig_start == pytest.approx(0.0)
+    assert plan[0].orig_end == pytest.approx(0.2)
+    assert plan[0].target_start == pytest.approx(0.0)
+    assert plan[0].stretch_ratio == pytest.approx(1.0)
+
+
+def test_quantization_plan_preserves_trail_out_audio():
+    """Audio after the last word must appear in the plan too, appended
+    unstretched onto wherever the quantized last word ends up."""
+    words = [
+        Word(word="circumstantial", start=0.2, end=0.9),
+        Word(word="evidence", start=1.0, end=1.6),
+    ]
+    plan = compute_quantization_plan(words, bpm=100, clip_duration=2.0)
+    trail = plan[-1]
+    assert trail.orig_start == pytest.approx(1.6)
+    assert trail.orig_end == pytest.approx(2.0)
+    assert trail.stretch_ratio == pytest.approx(1.0)
+    # And it should pick up exactly where the last word's segment left off.
+    assert trail.target_start == pytest.approx(plan[-2].target_end)
+
+
+def test_render_quantized_audio_with_clip_duration_preserves_full_length(voice_signal):
+    """End-to-end: with clip_duration passed, rendering must not drop any
+    audio -- output duration should track the original clip's duration
+    (modulo the internal gap stretching), not just the word-covered span."""
+    x, fs = voice_signal
+    clip_duration = len(x) / fs
+    words = [
+        Word(word="a", start=0.3, end=0.6),
+        Word(word="b", start=1.0, end=1.3),
+    ]
+    plan_with_edges = compute_quantization_plan(words, bpm=90, clip_duration=clip_duration)
+    plan_without_edges = compute_quantization_plan(words, bpm=90)
+
+    y_with_edges = render_quantized_audio(x, fs, plan_with_edges)
+    y_without_edges = render_quantized_audio(x, fs, plan_without_edges)
+
+    # The version that knows the clip's real length must render
+    # meaningfully more audio than the version that doesn't (which drops
+    # everything outside [words[0].start, words[-1].end]).
+    assert len(y_with_edges) > len(y_without_edges)
+    # A little length loss is expected and fine -- render_quantized_audio
+    # crossfades every segment join to avoid clicks, which trims a few ms
+    # per join (here: lead-in/word/gap/word/trail-out = 4 joins). That's a
+    # deliberate quality tradeoff, not the bug this test guards against.
+    assert abs(len(y_with_edges) / fs - clip_duration) < 0.15

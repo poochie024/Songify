@@ -14,6 +14,7 @@ of trying to match it exactly).
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Optional
 
 import numpy as np
 
@@ -60,6 +61,7 @@ def compute_quantization_plan(
     subdivision: int = 4,
     max_stretch_ratio: float = 1.6,
     min_stretch_ratio: float = 0.65,
+    clip_duration: Optional[float] = None,
 ) -> list[StretchSegment]:
     """Build a piecewise mapping from the original timeline to a
     beat-quantized one: each word's ONSET is snapped to the nearest grid
@@ -71,8 +73,20 @@ def compute_quantization_plan(
     already almost on the beat shouldn't get warped by a stray outlier
     elsewhere, and a huge stretch is where Rubber Band starts introducing
     its own artifacts.
+
+    `clip_duration` (the actual length, in seconds, of the audio this plan
+    will be rendered against) matters more than it looks: the plan below
+    only anchors onsets between the first and last word. Without knowing
+    the clip's real length, any audio before the first transcribed word
+    (lead-in silence, a breath) or after the last one (line-ending decay,
+    reverb tail) falls outside every segment -- and render_quantized_audio
+    only renders what's in the plan, so that audio is silently dropped,
+    not just left unstretched. Pass it whenever you have it (you almost
+    always do -- it's `len(audio) / fs`).
     """
     if not words:
+        if clip_duration is not None and clip_duration > 0:
+            return [StretchSegment(0.0, clip_duration, 0.0, clip_duration)]
         return []
 
     total_duration = words[-1].end + 1.0
@@ -90,6 +104,16 @@ def compute_quantization_plan(
             target_onsets[i] = target_onsets[i - 1] + min_gap
 
     segments: list[StretchSegment] = []
+
+    # Lead-in: whatever comes before the first word (silence, a breath).
+    # The grid is anchored at words[0].start (see `offset=` above), so
+    # target_onsets[0] == onsets[0] exactly by construction -- the first
+    # word never moves, which means this segment never needs stretching.
+    # It still has to be a segment, though, or render_quantized_audio has
+    # nothing telling it this audio exists at all.
+    if onsets[0] > 1e-9:
+        segments.append(StretchSegment(0.0, onsets[0], 0.0, target_onsets[0]))
+
     cursor_target = target_onsets[0]
     for i, w in enumerate(words):
         orig_start = onsets[i]
@@ -123,6 +147,18 @@ def compute_quantization_plan(
                 StretchSegment(gap_orig_start, gap_orig_end, gap_target_start, gap_target_end)
             )
         cursor_target = target_end
+
+    # Trail-out: whatever comes after the last word, appended unstretched
+    # (there's no next word onset to anchor a ratio against, and there's
+    # no reason to guess one -- keep it 1:1 rather than invent a stretch).
+    if clip_duration is not None and clip_duration > ends[-1] + 1e-9:
+        trail_orig_dur = clip_duration - ends[-1]
+        last_target_end = segments[-1].target_end
+        segments.append(
+            StretchSegment(
+                ends[-1], clip_duration, last_target_end, last_target_end + trail_orig_dur
+            )
+        )
 
     return segments
 

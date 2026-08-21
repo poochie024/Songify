@@ -102,7 +102,7 @@ def cmd_song(args):
     smoothed = melody.apply_portamento(snapped, args.frame_period, ramp_ms=args.portamento_ms)
     vocal = resynth.synthesize(smoothed, feat.sp, feat.ap, fs, frame_period=args.frame_period)
 
-    plan = rhythm.compute_quantization_plan(words, bpm=args.bpm)
+    plan = rhythm.compute_quantization_plan(words, bpm=args.bpm, clip_duration=len(vocal) / fs)
     vocal_quantized = rhythm.render_quantized_audio(vocal, fs, plan)
 
     total_duration = len(vocal_quantized) / fs
@@ -166,7 +166,7 @@ def cmd_full(args):
     vocal = resynth.synthesize(smoothed, feat.sp, feat.ap, fs, frame_period=args.frame_period)
 
     bpm = args.bpm or hook.bpm or 100.0
-    plan = rhythm.compute_quantization_plan(seg_words, bpm=bpm)
+    plan = rhythm.compute_quantization_plan(seg_words, bpm=bpm, clip_duration=len(vocal) / fs)
     vocal_quantized = rhythm.render_quantized_audio(vocal, fs, plan)
     total_duration = len(vocal_quantized) / fs
 
@@ -175,7 +175,7 @@ def cmd_full(args):
         loops, key=hook.key, bpm=bpm, total_duration=total_duration,
         hook_start=0.0, hook_end=total_duration, fs_out=fs,
     )
-    mixed = mix.mix_tracks(vocal, beat, fs, hook_regions=[(0.0, total_duration)])
+    mixed = mix.mix_tracks(vocal_quantized, beat, fs, hook_regions=[(0.0, total_duration)])
     mix_path = resynth.save_wav(mixed, fs, workdir / "final_mix.wav")
 
     jumpcut_path = video_mod.jumpcut_video(seg_video, total_duration, workdir / "jumpcut.mp4")
